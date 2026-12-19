@@ -1,0 +1,1104 @@
+-- // Moza.vs Packet Lagger V3 (Green Theme UI + Prince Bot Engine + CFrame Walk + Studs on Steal + TP Left/Right + SAB Duel W/L) //
+
+local Players           = game:GetService("Players")
+local UIS               = game:GetService("UserInputService")
+local TweenService      = game:GetService("TweenService")
+local RunService        = game:GetService("RunService")
+local HttpService       = game:GetService("HttpService")
+local SoundService      = game:GetService("SoundService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+if _G.__MozaV3Engine and _G.__MozaV3Engine.Destroy then
+	pcall(_G.__MozaV3Engine.Destroy)
+end
+
+local LP = Players.LocalPlayer
+local CONFIG_FILE = "MozaVSPacketLaggerV3_Config.json"
+
+-- ============ ENGINE CONFIG ============
+local MIN_V, MAX_V    = 1000, 200000
+local NET_INDEX       = 6
+local DEFAULT_VALUE   = 22000
+local DEFAULT_KB_PC   = Enum.KeyCode.G
+local DEFAULT_KB_GP   = Enum.KeyCode.ButtonY
+
+-- ============ CFRAME WALK CONFIG ============
+local CFR_MAX_STUDS    = 8
+local CFR_DEF_STUDS    = 3.5
+local CFR_DEF_DELAY    = 0.1
+local CFR_SPEED_LIMIT  = 25
+
+-- ============ RAGDOLL TP CONFIG ============
+local finalPos1    = Vector3.new(-483.59, -5.04, 104.24)
+local finalPos2    = Vector3.new(-483.51, -5.10, 18.89)
+local checkpointA  = Vector3.new(-472.60, -7.00, 57.52)
+local checkpointB1 = Vector3.new(-472.65, -7.00, 95.69)
+local checkpointB2 = Vector3.new(-471.76, -7.00, 26.22)
+
+local function getRemote()
+	local pk = ReplicatedStorage:FindFirstChild("Packages") or ReplicatedStorage:WaitForChild("Packages", 10)
+	if not pk then return nil end
+	local net = pk:FindFirstChild("Net") or pk:WaitForChild("Net", 10)
+	if not net then return nil end
+	local child = net:GetChildren()[NET_INDEX]
+	if child and child:IsA("BaseRemoteEvent") then return child end
+	return nil
+end
+
+local function readCfg()
+	local ok, raw = pcall(function()
+		if isfile and isfile(CONFIG_FILE) then return readfile(CONFIG_FILE) end
+		return nil
+	end)
+	if ok and type(raw) == "string" and raw ~= "" then
+		local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+		if ok2 and type(data) == "table" then return data end
+	end
+	return {}
+end
+
+local function saveCfg(key, val)
+	local data = readCfg()
+	data[key] = val
+	local ok, encoded = pcall(function() return HttpService:JSONEncode(data) end)
+	if ok and writefile then pcall(writefile, CONFIG_FILE, encoded) end
+end
+
+local cfg = readCfg()
+local initValue = math.clamp(tonumber(cfg.value) or DEFAULT_VALUE, MIN_V, MAX_V)
+local autoStealActive = type(cfg.autoSteal) == "boolean" and cfg.autoSteal or false
+local studsOnStealActive = type(cfg.studsOnSteal) == "boolean" and cfg.studsOnSteal or false
+local cframeEnabled = (type(cfg.cframeEnabled) == "boolean") and cfg.cframeEnabled or true
+local cfrStuds = math.clamp(tonumber(cfg.cfrStuds) or CFR_DEF_STUDS, 0, CFR_MAX_STUDS)
+local cfrDelay = tonumber(cfg.cfrDelay) or CFR_DEF_DELAY
+if cfrDelay <= 0 then cfrDelay = CFR_DEF_DELAY end
+
+local duelWins = math.max(0, math.floor(tonumber(cfg.duelWins) or 0))
+local duelLosses = math.max(0, math.floor(tonumber(cfg.duelLosses) or 0))
+
+local function loadKeyCode(name, default)
+	local saved = cfg[name]
+	if saved and Enum.KeyCode[saved] then return Enum.KeyCode[saved] end
+	return default
+end
+
+local toggleKey = loadKeyCode("kb_pc", DEFAULT_KB_PC)
+local toggleGamepadKey = loadKeyCode("kb_gamepad", DEFAULT_KB_GP)
+
+-- ============ THEME (ULTRA-POLISHED LUXURY DARK GREEN) ============
+local ACCENT_RED    = Color3.fromRGB(35, 200, 75)
+local ACCENT_BRIGHT = Color3.fromRGB(50, 255, 95)
+local ACCENT_DARK   = Color3.fromRGB(12, 85, 30)
+local BG_BLACK      = Color3.fromRGB(4, 8, 5)
+local BG_PANEL      = Color3.fromRGB(8, 15, 10)
+local BG_INPUT      = Color3.fromRGB(12, 24, 15)
+local BG_HOVER      = Color3.fromRGB(20, 40, 25)
+local TEXT_WHITE    = Color3.fromRGB(240, 255, 242)
+local TEXT_DIM      = Color3.fromRGB(120, 170, 130)
+local TEXT_GLOW     = Color3.fromRGB(100, 255, 120)
+local STROKE_RED    = Color3.fromRGB(20, 80, 35)
+
+local EXP_H = 362
+local COL_H = 92
+
+-- ============ SFX ============
+local sfxFolder = Instance.new("Folder")
+sfxFolder.Name = "MozaVSSFXV3"
+sfxFolder.Parent = SoundService
+
+local function makeSfx(name, id, vol, pitch)
+	local s = Instance.new("Sound")
+	s.Name = name
+	s.SoundId = "rbxassetid://" .. tostring(id)
+	s.Volume = vol or 0.5
+	s.PlaybackSpeed = pitch or 1
+	s.Parent = sfxFolder
+	return s
+end
+
+local SFX = {
+	Click   = makeSfx("Click",    9114282417, 0.35, 1.0),
+	Hover   = makeSfx("Hover",    9114294822, 0.15, 1.4),
+	Start   = makeSfx("Start",    9114300981, 0.55, 0.9),
+	Stop    = makeSfx("Stop",     9114303932, 0.45, 0.75),
+	Toggle  = makeSfx("Toggle",   9114307441, 0.40, 1.2),
+	Keybind = makeSfx("Keybind",  9114310303, 0.40, 1.6),
+	Saved   = makeSfx("Saved",    9114313755, 0.40, 1.3),
+	Error   = makeSfx("Error",    9114316718, 0.40, 0.6),
+}
+
+local function playSfx(name)
+	local s = SFX[name]
+	if not s then return end
+	s:Stop()
+	s:Play()
+end
+
+-- ============ BILLBOARD GUI (ABOVE HEAD, FOLLOWS CAMERA) ============
+local billboardGui = Instance.new("BillboardGui")
+billboardGui.Name = "MozaVSPacketLaggerV3Billboard"
+billboardGui.Size = UDim2.new(0, 220, 0, 48)
+billboardGui.StudsOffset = Vector3.new(0, 2.8, 0)
+billboardGui.AlwaysOnTop = true
+billboardGui.Parent = LP:WaitForChild("PlayerGui")
+
+local BbFrame = Instance.new("Frame", billboardGui)
+BbFrame.Size = UDim2.new(1, 0, 1, 0)
+BbFrame.BackgroundColor3 = BG_BLACK
+BbFrame.BackgroundTransparency = 0.2
+BbFrame.BorderSizePixel = 0
+Instance.new("UICorner", BbFrame).CornerRadius = UDim.new(0, 12)
+
+local BbStroke = Instance.new("UIStroke", BbFrame)
+BbStroke.Color = ACCENT_RED
+BbStroke.Thickness = 1.5
+
+local BbTitle = Instance.new("TextLabel", BbFrame)
+BbTitle.Size = UDim2.new(1, 0, 0.5, 0)
+BbTitle.BackgroundTransparency = 1
+BbTitle.Text = "MOZA.VS PACKET LAGGER V3"
+BbTitle.Font = Enum.Font.GothamBlack
+BbTitle.TextSize = 10
+BbTitle.TextColor3 = TEXT_WHITE
+
+local BbDiscord = Instance.new("TextLabel", BbFrame)
+BbDiscord.Position = UDim2.new(0, 0, 0.5, 0)
+BbDiscord.Size = UDim2.new(1, 0, 0.5, 0)
+BbDiscord.BackgroundTransparency = 1
+BbDiscord.Text = "discord.gg/T8pHNUs4ET"
+BbDiscord.Font = Enum.Font.GothamBold
+BbDiscord.TextSize = 10
+BbDiscord.TextColor3 = TEXT_GLOW
+
+-- ============ MAIN GUI ============
+local gui = Instance.new("ScreenGui")
+gui.Name = "MozaVSPacketLaggerV3"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999
+gui.Parent = LP:WaitForChild("PlayerGui")
+
+local Main = Instance.new("Frame", gui)
+Main.Size = UDim2.new(0, 250, 0, EXP_H)
+Main.Position = UDim2.new(0.5, -125, 0.5, -181)
+Main.BackgroundColor3 = BG_BLACK
+Main.BackgroundTransparency = 0.2
+Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 18)
+
+local MainStroke = Instance.new("UIStroke", Main)
+MainStroke.Color = STROKE_RED
+MainStroke.Thickness = 1.5
+MainStroke.Transparency = 0.1
+MainStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local MainGrad = Instance.new("UIGradient", Main)
+MainGrad.Color = ColorSequence.new(BG_BLACK, Color3.fromRGB(5, 15, 8))
+MainGrad.Rotation = 135
+
+local BorderFrame = Instance.new("Frame", Main)
+BorderFrame.Size = UDim2.new(1, 2, 1, 2)
+BorderFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+BorderFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+BorderFrame.BackgroundTransparency = 1
+BorderFrame.ZIndex = 0
+
+local BorderGrad = Instance.new("UIGradient", BorderFrame)
+BorderGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(10, 40, 20)),
+	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(30, 140, 60)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(100, 255, 130)),
+	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(30, 140, 60)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(10, 40, 20)),
+})
+BorderGrad.Rotation = 0
+
+-- ============ CONTROL (START BUTTON - STAYS VISIBLE WHEN MINIMIZED) ============
+local Toggle = Instance.new("TextButton", Main)
+Toggle.Name = "Toggle"
+Toggle.Size = UDim2.new(1, -24, 0, 36)
+Toggle.Position = UDim2.new(0, 12, 0, 44)
+Toggle.BackgroundColor3 = BG_INPUT
+Toggle.BorderSizePixel = 0
+Toggle.Text = ""
+Toggle.AutoButtonColor = false
+Toggle.ZIndex = 15
+Instance.new("UICorner", Toggle).CornerRadius = UDim.new(0, 8)
+
+local ToggleGrad = Instance.new("UIGradient", Toggle)
+ToggleGrad.Color = ColorSequence.new(BG_INPUT, Color3.fromRGB(15, 30, 20))
+ToggleGrad.Rotation = 135
+
+local ToggleStroke = Instance.new("UIStroke", Toggle)
+ToggleStroke.Color = STROKE_RED
+ToggleStroke.Thickness = 1.5
+
+local ToggleLabel = Instance.new("TextLabel", Toggle)
+ToggleLabel.Size = UDim2.new(1, 0, 1, 0)
+ToggleLabel.BackgroundTransparency = 1
+ToggleLabel.Text = "DISABLED"
+ToggleLabel.Font = Enum.Font.GothamBlack
+ToggleLabel.TextSize = 13
+ToggleLabel.TextColor3 = TEXT_WHITE
+ToggleLabel.TextXAlignment = Enum.TextXAlignment.Center
+ToggleLabel.TextYAlignment = Enum.TextYAlignment.Center
+ToggleLabel.ZIndex = 16
+
+-- ============ TOP BAR ============
+local TitleBar = Instance.new("Frame", Main)
+TitleBar.Size = UDim2.new(1, 0, 0, 42)
+TitleBar.BackgroundTransparency = 1
+TitleBar.ZIndex = 10
+
+local Title = Instance.new("TextLabel", TitleBar)
+Title.Size = UDim2.new(1, -50, 1, 0)
+Title.Position = UDim2.new(0, 14, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Moza.vs Packet Lagger V3"
+Title.Font = Enum.Font.GothamBlack
+Title.TextSize = 13
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.TextYAlignment = Enum.TextYAlignment.Center
+Title.TextColor3 = TEXT_WHITE
+Title.ZIndex = 11
+
+local CollapseBtn = Instance.new("TextButton", TitleBar)
+CollapseBtn.Size = UDim2.new(0, 24, 0, 24)
+CollapseBtn.Position = UDim2.new(1, -34, 0.5, -12)
+CollapseBtn.BackgroundColor3 = BG_PANEL
+CollapseBtn.BackgroundTransparency = 0.2
+CollapseBtn.BorderSizePixel = 0
+CollapseBtn.Text = "−"
+CollapseBtn.Font = Enum.Font.GothamBlack
+CollapseBtn.TextSize = 16
+CollapseBtn.TextColor3 = TEXT_WHITE
+CollapseBtn.AutoButtonColor = false
+CollapseBtn.ZIndex = 12
+Instance.new("UICorner", CollapseBtn).CornerRadius = UDim.new(0, 8)
+
+-- ============ BODY CONTAINER (EXTRA SETTINGS) ============
+local Body = Instance.new("Frame", Main)
+Body.Name = "BodyContainer"
+Body.Position = UDim2.new(0, 0, 0, 86)
+Body.Size = UDim2.new(1, 0, 1, -86)
+Body.BackgroundTransparency = 1
+Body.ZIndex = 2
+Body.ClipsDescendants = true
+
+local Pad = Instance.new("UIPadding", Body)
+Pad.PaddingTop = UDim.new(0, 2)
+Pad.PaddingBottom = UDim.new(0, 10)
+Pad.PaddingLeft = UDim.new(0, 12)
+Pad.PaddingRight = UDim.new(0, 12)
+
+-- ============ VALUE INPUT ROW ============
+local ValueRow = Instance.new("Frame", Body)
+ValueRow.Position = UDim2.new(0, 0, 0, 2)
+ValueRow.Size = UDim2.new(1, 0, 0, 26)
+ValueRow.BackgroundColor3 = BG_PANEL
+ValueRow.BorderSizePixel = 0
+ValueRow.ZIndex = 3
+Instance.new("UICorner", ValueRow).CornerRadius = UDim.new(0, 8)
+
+local ValueRowStroke = Instance.new("UIStroke", ValueRow)
+ValueRowStroke.Color = STROKE_RED
+ValueRowStroke.Thickness = 1
+
+local ValueLabel = Instance.new("TextLabel", ValueRow)
+ValueLabel.Position = UDim2.new(0, 10, 0, 0)
+ValueLabel.Size = UDim2.new(0.42, 0, 1, 0)
+ValueLabel.BackgroundTransparency = 1
+ValueLabel.Text = "VALUE"
+ValueLabel.Font = Enum.Font.GothamBlack
+ValueLabel.TextSize = 10
+ValueLabel.TextColor3 = TEXT_GLOW
+ValueLabel.TextXAlignment = Enum.TextXAlignment.Left
+ValueLabel.ZIndex = 4
+
+local ValueBox = Instance.new("TextBox", ValueRow)
+ValueBox.Position = UDim2.new(0.46, 0, 0.5, -9)
+ValueBox.Size = UDim2.new(0.5, -4, 0, 18)
+ValueBox.BackgroundColor3 = BG_INPUT
+ValueBox.BorderSizePixel = 0
+ValueBox.Text = tostring(initValue)
+ValueBox.PlaceholderText = MIN_V .. "-" .. MAX_V
+ValueBox.PlaceholderColor3 = TEXT_DIM
+ValueBox.TextColor3 = TEXT_WHITE
+ValueBox.Font = Enum.Font.Code
+ValueBox.TextSize = 10
+ValueBox.ClearTextOnFocus = false
+ValueBox.ZIndex = 4
+Instance.new("UICorner", ValueBox).CornerRadius = UDim.new(0, 6)
+
+-- ============ KEYBIND BUTTON ============
+local KeyBtn = Instance.new("TextButton", Body)
+KeyBtn.Position = UDim2.new(0, 0, 0, 32)
+KeyBtn.Size = UDim2.new(1, 0, 0, 26)
+KeyBtn.BackgroundColor3 = BG_PANEL
+KeyBtn.BorderSizePixel = 0
+KeyBtn.Text = "Key: " .. toggleKey.Name .. " / " .. toggleGamepadKey.Name
+KeyBtn.Font = Enum.Font.GothamBlack
+KeyBtn.TextSize = 11
+KeyBtn.TextColor3 = TEXT_WHITE
+KeyBtn.AutoButtonColor = false
+KeyBtn.ZIndex = 3
+Instance.new("UICorner", KeyBtn).CornerRadius = UDim.new(0, 8)
+
+local KeyStroke = Instance.new("UIStroke", KeyBtn)
+KeyStroke.Color = STROKE_RED
+KeyStroke.Thickness = 1
+
+-- ============ AUTO-STEAL + CFRAME WALK TOGGLES ============
+local StealToggleBtn = Instance.new("TextButton", Body)
+StealToggleBtn.Position = UDim2.new(0, 0, 0, 62)
+StealToggleBtn.Size = UDim2.new(0.5, -3, 0, 34)
+StealToggleBtn.BackgroundColor3 = autoStealActive and ACCENT_DARK or BG_PANEL
+StealToggleBtn.BorderSizePixel = 0
+StealToggleBtn.Text = autoStealActive and "STEAL: ON" or "STEAL: OFF"
+StealToggleBtn.Font = Enum.Font.GothamBlack
+StealToggleBtn.TextSize = 10
+StealToggleBtn.TextColor3 = autoStealActive and TEXT_GLOW or TEXT_DIM
+StealToggleBtn.AutoButtonColor = false
+StealToggleBtn.ZIndex = 3
+Instance.new("UICorner", StealToggleBtn).CornerRadius = UDim.new(0, 8)
+
+local StealStroke = Instance.new("UIStroke", StealToggleBtn)
+StealStroke.Color = autoStealActive and ACCENT_BRIGHT or STROKE_RED
+StealStroke.Thickness = 1.5
+
+local CfrToggleBtn = Instance.new("TextButton", Body)
+CfrToggleBtn.Position = UDim2.new(0.5, 3, 0, 62)
+CfrToggleBtn.Size = UDim2.new(0.5, -3, 0, 34)
+CfrToggleBtn.BackgroundColor3 = cframeEnabled and ACCENT_DARK or BG_PANEL
+CfrToggleBtn.BorderSizePixel = 0
+CfrToggleBtn.Text = cframeEnabled and "CFR WALK: ON" or "CFR WALK: OFF"
+CfrToggleBtn.Font = Enum.Font.GothamBlack
+CfrToggleBtn.TextSize = 10
+CfrToggleBtn.TextColor3 = cframeEnabled and TEXT_GLOW or TEXT_DIM
+CfrToggleBtn.AutoButtonColor = false
+CfrToggleBtn.ZIndex = 3
+Instance.new("UICorner", CfrToggleBtn).CornerRadius = UDim.new(0, 8)
+
+local CfrStroke = Instance.new("UIStroke", CfrToggleBtn)
+CfrStroke.Color = cframeEnabled and ACCENT_BRIGHT or STROKE_RED
+CfrStroke.Thickness = 1.5
+
+-- ============ STUDS ON STEAL BUTTON ============
+local StudsOnStealBtn = Instance.new("TextButton", Body)
+StudsOnStealBtn.Position = UDim2.new(0, 0, 0, 100)
+StudsOnStealBtn.Size = UDim2.new(1, 0, 0, 28)
+StudsOnStealBtn.BackgroundColor3 = studsOnStealActive and ACCENT_DARK or BG_PANEL
+StudsOnStealBtn.BorderSizePixel = 0
+StudsOnStealBtn.Text = studsOnStealActive and "STUDS ON STEAL: ON" or "STUDS ON STEAL: OFF"
+StudsOnStealBtn.Font = Enum.Font.GothamBlack
+StudsOnStealBtn.TextSize = 10
+StudsOnStealBtn.TextColor3 = studsOnStealActive and TEXT_GLOW or TEXT_DIM
+StudsOnStealBtn.AutoButtonColor = false
+StudsOnStealBtn.ZIndex = 3
+Instance.new("UICorner", StudsOnStealBtn).CornerRadius = UDim.new(0, 8)
+
+local StudsOnStealStroke = Instance.new("UIStroke", StudsOnStealBtn)
+StudsOnStealStroke.Color = studsOnStealActive and ACCENT_BRIGHT or STROKE_RED
+StudsOnStealStroke.Thickness = 1.5
+
+-- ============ TP LEFT & TP RIGHT BUTTONS (BELOW STUDS ON STEAL) ============
+local TpLeftBtn = Instance.new("TextButton", Body)
+TpLeftBtn.Position = UDim2.new(0, 0, 0, 132)
+TpLeftBtn.Size = UDim2.new(0.5, -3, 0, 28)
+TpLeftBtn.BackgroundColor3 = BG_PANEL
+TpLeftBtn.BorderSizePixel = 0
+TpLeftBtn.Text = "TP LEFT"
+TpLeftBtn.Font = Enum.Font.GothamBlack
+TpLeftBtn.TextSize = 10
+TpLeftBtn.TextColor3 = TEXT_DIM
+TpLeftBtn.AutoButtonColor = false
+TpLeftBtn.ZIndex = 3
+Instance.new("UICorner", TpLeftBtn).CornerRadius = UDim.new(0, 8)
+
+local TpLeftStroke = Instance.new("UIStroke", TpLeftBtn)
+TpLeftStroke.Color = STROKE_RED
+TpLeftStroke.Thickness = 1.5
+
+local TpRightBtn = Instance.new("TextButton", Body)
+TpRightBtn.Position = UDim2.new(0.5, 3, 0, 132)
+TpRightBtn.Size = UDim2.new(0.5, -3, 0, 28)
+TpRightBtn.BackgroundColor3 = BG_PANEL
+TpRightBtn.BorderSizePixel = 0
+TpRightBtn.Text = "TP RIGHT"
+TpRightBtn.Font = Enum.Font.GothamBlack
+TpRightBtn.TextSize = 10
+TpRightBtn.TextColor3 = TEXT_DIM
+TpRightBtn.AutoButtonColor = false
+TpRightBtn.ZIndex = 3
+Instance.new("UICorner", TpRightBtn).CornerRadius = UDim.new(0, 8)
+
+local TpRightStroke = Instance.new("UIStroke", TpRightBtn)
+TpRightStroke.Color = STROKE_RED
+TpRightStroke.Thickness = 1.5
+
+-- ============ CFRAME STUDS & DELAY ROW ============
+local CfrRow = Instance.new("Frame", Body)
+CfrRow.Position = UDim2.new(0, 0, 0, 164)
+CfrRow.Size = UDim2.new(1, 0, 0, 24)
+CfrRow.BackgroundColor3 = BG_PANEL
+CfrRow.BorderSizePixel = 0
+CfrRow.ZIndex = 3
+Instance.new("UICorner", CfrRow).CornerRadius = UDim.new(0, 8)
+
+local CfrRowStroke = Instance.new("UIStroke", CfrRow)
+CfrRowStroke.Color = STROKE_RED
+CfrRowStroke.Thickness = 1
+
+local StudsBox = Instance.new("TextBox", CfrRow)
+StudsBox.Position = UDim2.new(0, 6, 0.5, -9)
+StudsBox.Size = UDim2.new(0.5, -9, 0, 18)
+StudsBox.BackgroundColor3 = BG_INPUT
+StudsBox.BorderSizePixel = 0
+StudsBox.Text = tostring(cfrStuds)
+StudsBox.PlaceholderText = "Studs"
+StudsBox.PlaceholderColor3 = TEXT_DIM
+StudsBox.TextColor3 = TEXT_WHITE
+StudsBox.Font = Enum.Font.Code
+StudsBox.TextSize = 10
+StudsBox.ClearTextOnFocus = false
+StudsBox.ZIndex = 4
+Instance.new("UICorner", StudsBox).CornerRadius = UDim.new(0, 6)
+
+local DelayBox = Instance.new("TextBox", CfrRow)
+DelayBox.Position = UDim2.new(0.5, 3, 0.5, -9)
+DelayBox.Size = UDim2.new(0.5, -9, 0, 18)
+DelayBox.BackgroundColor3 = BG_INPUT
+DelayBox.BorderSizePixel = 0
+DelayBox.Text = tostring(cfrDelay)
+DelayBox.PlaceholderText = "Delay"
+DelayBox.PlaceholderColor3 = TEXT_DIM
+DelayBox.TextColor3 = TEXT_WHITE
+DelayBox.Font = Enum.Font.Code
+DelayBox.TextSize = 10
+DelayBox.ClearTextOnFocus = false
+DelayBox.ZIndex = 4
+Instance.new("UICorner", DelayBox).CornerRadius = UDim.new(0, 6)
+
+-- ============ FOOTER & DUEL WINS / LOSSES ============
+local HintLabel = Instance.new("TextLabel", Body)
+HintLabel.Size = UDim2.new(1, 0, 0, 12)
+HintLabel.Position = UDim2.new(0, 0, 0, 191)
+HintLabel.BackgroundTransparency = 1
+HintLabel.Text = "discord.gg/T8pHNUs4ET"
+HintLabel.Font = Enum.Font.GothamBlack
+HintLabel.TextSize = 9
+HintLabel.TextColor3 = TEXT_GLOW
+HintLabel.TextXAlignment = Enum.TextXAlignment.Center
+HintLabel.ZIndex = 3
+
+local DuelStatsBar = Instance.new("Frame", Body)
+DuelStatsBar.Position = UDim2.new(0, 0, 0, 205)
+DuelStatsBar.Size = UDim2.new(1, 0, 0, 20)
+DuelStatsBar.BackgroundColor3 = BG_PANEL
+DuelStatsBar.BorderSizePixel = 0
+DuelStatsBar.ZIndex = 3
+Instance.new("UICorner", DuelStatsBar).CornerRadius = UDim.new(0, 6)
+
+local DuelStatsStroke = Instance.new("UIStroke", DuelStatsBar)
+DuelStatsStroke.Color = STROKE_RED
+DuelStatsStroke.Thickness = 1
+
+local WinsBtn = Instance.new("TextButton", DuelStatsBar)
+WinsBtn.Position = UDim2.new(0, 6, 0, 0)
+WinsBtn.Size = UDim2.new(0.5, -6, 1, 0)
+WinsBtn.BackgroundTransparency = 1
+WinsBtn.AutoButtonColor = false
+WinsBtn.Text = "wins 🏆 " .. tostring(duelWins)
+WinsBtn.Font = Enum.Font.GothamBlack
+WinsBtn.TextSize = 10
+WinsBtn.TextColor3 = TEXT_GLOW
+WinsBtn.TextXAlignment = Enum.TextXAlignment.Left
+WinsBtn.TextYAlignment = Enum.TextYAlignment.Center
+WinsBtn.ZIndex = 4
+
+local LossesBtn = Instance.new("TextButton", DuelStatsBar)
+LossesBtn.Position = UDim2.new(0.5, 0, 0, 0)
+LossesBtn.Size = UDim2.new(0.5, -6, 1, 0)
+LossesBtn.BackgroundTransparency = 1
+LossesBtn.AutoButtonColor = false
+LossesBtn.Text = "losses " .. tostring(duelLosses)
+LossesBtn.Font = Enum.Font.GothamBlack
+LossesBtn.TextSize = 10
+LossesBtn.TextColor3 = TEXT_WHITE
+LossesBtn.TextXAlignment = Enum.TextXAlignment.Right
+LossesBtn.TextYAlignment = Enum.TextYAlignment.Center
+LossesBtn.ZIndex = 4
+
+-- ============ RAGDOLL TP ENGINE ============
+local autoTpLeft = false
+local autoTpRight = false
+local isTeleporting = false
+local hasRecovered = true
+
+local function ragdollMove(pos)
+	local char = LP.Character
+	if char then
+		char:PivotTo(CFrame.new(pos))
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp then hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0) end
+	end
+end
+
+local function executeTpSequence(side)
+	isTeleporting = true
+	hasRecovered = false
+
+	local targetB = (side == "Left") and checkpointB1 or checkpointB2
+	local targetFinal = (side == "Left") and finalPos1 or finalPos2
+
+	ragdollMove(checkpointA)
+	task.wait(0.12)
+	ragdollMove(targetB)
+	task.wait(0.12)
+	ragdollMove(targetFinal)
+
+	isTeleporting = false
+end
+
+local function paintTpButtons()
+	TpLeftBtn.Text = autoTpLeft and "TP LEFT: ON" or "TP LEFT"
+	TpLeftBtn.TextColor3 = autoTpLeft and TEXT_GLOW or TEXT_DIM
+	TpLeftBtn.BackgroundColor3 = autoTpLeft and ACCENT_DARK or BG_PANEL
+	TpLeftStroke.Color = autoTpLeft and ACCENT_BRIGHT or STROKE_RED
+
+	TpRightBtn.Text = autoTpRight and "TP RIGHT: ON" or "TP RIGHT"
+	TpRightBtn.TextColor3 = autoTpRight and TEXT_GLOW or TEXT_DIM
+	TpRightBtn.BackgroundColor3 = autoTpRight and ACCENT_DARK or BG_PANEL
+	TpRightStroke.Color = autoTpRight and ACCENT_BRIGHT or STROKE_RED
+end
+
+-- ============ STEAL A BRAINROT DUEL WINS / LOSSES TRACKER ============
+local function refreshDuelLabels()
+	WinsBtn.Text = "wins 🏆 " .. tostring(duelWins)
+	LossesBtn.Text = "losses " .. tostring(duelLosses)
+end
+
+local function recordDuelWin()
+	duelWins += 1
+	refreshDuelLabels()
+	saveCfg("duelWins", duelWins)
+end
+
+local function recordDuelLoss()
+	duelLosses += 1
+	refreshDuelLabels()
+	saveCfg("duelLosses", duelLosses)
+end
+
+-- ============ PRINCE BOT PACKET ENGINE ============
+local Engine = {
+	value = initValue,
+	remote = nil,
+	addWin = recordDuelWin,
+	addLoss = recordDuelLoss,
+}
+_G.__MozaV3Engine = Engine
+
+local alive = true
+local active = false
+local fireserving = false
+local fireThread = nil
+local isBinding = false
+
+local function isStealingNow()
+	local char = LP.Character
+	if not char then return false end
+	for _, child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then
+			local n = string.lower(child.Name)
+			if n:find("steal") or n:find("cash") or n:find("bag") or n:find("loot") or n:find("brainrot") then
+				return true
+			end
+		end
+	end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health > 0 and humanoid.WalkSpeed < CFR_SPEED_LIMIT then
+		return true
+	end
+	return false
+end
+
+local function stopFireServer()
+	if not fireserving then return end
+	fireserving = false
+	if fireThread then
+		pcall(task.cancel, fireThread)
+		fireThread = nil
+	end
+end
+
+local function startFireServer()
+	if fireserving then return end
+	local remote = Engine.remote
+	if not remote then return end
+	fireserving = true
+	local payload = table.create(Engine.value, function() end)
+	fireThread = task.spawn(function()
+		while fireserving and alive do
+			for _ = 1, 3 do
+				pcall(function()
+					remote:FireServer(payload)
+				end)
+			end
+			task.wait(0.01)
+		end
+	end)
+end
+
+local function readValue()
+	local n = tonumber((ValueBox.Text:gsub("[^%d]", "")))
+	n = math.clamp(math.floor(n or Engine.value or DEFAULT_VALUE), MIN_V, MAX_V)
+	ValueBox.Text = tostring(n)
+	Engine.value = n
+	return n
+end
+
+local function readCfrInputs()
+	local sVal = tonumber(StudsBox.Text)
+	if sVal then
+		cfrStuds = math.clamp(sVal, 0, CFR_MAX_STUDS)
+	end
+	StudsBox.Text = tostring(cfrStuds)
+
+	local dVal = tonumber(DelayBox.Text)
+	if dVal and dVal > 0 then
+		cfrDelay = dVal
+	end
+	DelayBox.Text = tostring(cfrDelay)
+end
+
+local function paintCfrButton()
+	CfrToggleBtn.Text = cframeEnabled and "CFR WALK: ON" or "CFR WALK: OFF"
+	CfrToggleBtn.TextColor3 = cframeEnabled and TEXT_GLOW or TEXT_DIM
+	CfrToggleBtn.BackgroundColor3 = cframeEnabled and ACCENT_DARK or BG_PANEL
+	CfrStroke.Color = cframeEnabled and ACCENT_BRIGHT or STROKE_RED
+end
+
+local function paintStudsOnStealButton()
+	StudsOnStealBtn.Text = studsOnStealActive and "STUDS ON STEAL: ON" or "STUDS ON STEAL: OFF"
+	StudsOnStealBtn.TextColor3 = studsOnStealActive and TEXT_GLOW or TEXT_DIM
+	StudsOnStealBtn.BackgroundColor3 = studsOnStealActive and ACCENT_DARK or BG_PANEL
+	StudsOnStealStroke.Color = studsOnStealActive and ACCENT_BRIGHT or STROKE_RED
+end
+
+local function setActive(state)
+	local nextState = state and true or false
+	if nextState then
+		readValue()
+		readCfrInputs()
+		if not Engine.remote then
+			Engine.remote = getRemote()
+		end
+		if not alive then return end
+		if Engine.remote then
+			active = true
+			startFireServer()
+			Toggle.BackgroundColor3 = ACCENT_BRIGHT
+			ToggleGrad.Color = ColorSequence.new(ACCENT_RED, ACCENT_BRIGHT)
+			ToggleGrad.Rotation = 0
+			ToggleStroke.Color = Color3.fromRGB(255, 255, 255)
+			ToggleLabel.Text = "ENABLED"
+			ToggleLabel.TextColor3 = BG_BLACK
+			playSfx("Start")
+		else
+			active = false
+			playSfx("Error")
+		end
+	else
+		active = false
+		stopFireServer()
+		Toggle.BackgroundColor3 = BG_INPUT
+		ToggleGrad.Color = ColorSequence.new(BG_INPUT, Color3.fromRGB(15, 30, 20))
+		ToggleGrad.Rotation = 135
+		ToggleStroke.Color = STROKE_RED
+		ToggleLabel.Text = "DISABLED"
+		ToggleLabel.TextColor3 = TEXT_WHITE
+		playSfx("Stop")
+	end
+end
+
+ValueBox.FocusLost:Connect(function()
+	readValue()
+	saveCfg("value", Engine.value)
+	playSfx("Saved")
+end)
+
+StudsBox.FocusLost:Connect(function()
+	readCfrInputs()
+	saveCfg("cfrStuds", cfrStuds)
+	playSfx("Saved")
+end)
+
+DelayBox.FocusLost:Connect(function()
+	readCfrInputs()
+	saveCfg("cfrDelay", cfrDelay)
+	playSfx("Saved")
+end)
+
+CfrToggleBtn.MouseButton1Click:Connect(function()
+	cframeEnabled = not cframeEnabled
+	saveCfg("cframeEnabled", cframeEnabled)
+	paintCfrButton()
+	playSfx("Toggle")
+end)
+
+StudsOnStealBtn.MouseButton1Click:Connect(function()
+	studsOnStealActive = not studsOnStealActive
+	saveCfg("studsOnSteal", studsOnStealActive)
+	paintStudsOnStealButton()
+	playSfx("Toggle")
+end)
+
+TpLeftBtn.MouseButton1Click:Connect(function()
+	autoTpLeft = not autoTpLeft
+	if autoTpLeft then
+		autoTpRight = false
+	end
+	paintTpButtons()
+	playSfx("Toggle")
+end)
+
+TpRightBtn.MouseButton1Click:Connect(function()
+	autoTpRight = not autoTpRight
+	if autoTpRight then
+		autoTpLeft = false
+	end
+	paintTpButtons()
+	playSfx("Toggle")
+end)
+
+WinsBtn.MouseButton1Click:Connect(function()
+	recordDuelWin()
+	playSfx("Click")
+end)
+
+LossesBtn.MouseButton1Click:Connect(function()
+	recordDuelLoss()
+	playSfx("Click")
+end)
+
+Toggle.MouseButton1Click:Connect(function()
+	playSfx("Click")
+	setActive(not active)
+end)
+
+StealToggleBtn.MouseButton1Click:Connect(function()
+	autoStealActive = not autoStealActive
+	saveCfg("autoSteal", autoStealActive)
+	StealToggleBtn.Text = autoStealActive and "STEAL: ON" or "STEAL: OFF"
+	StealToggleBtn.TextColor3 = autoStealActive and TEXT_GLOW or TEXT_DIM
+	StealToggleBtn.BackgroundColor3 = autoStealActive and ACCENT_DARK or BG_PANEL
+	StealStroke.Color = autoStealActive and ACCENT_BRIGHT or STROKE_RED
+	playSfx("Toggle")
+end)
+
+-- Auto-Steal background listener
+local stealThread = task.spawn(function()
+	while alive do
+		if autoStealActive then
+			local hasStealItem = isStealingNow()
+			if hasStealItem then
+				if not active then setActive(true) end
+			else
+				if active then setActive(false) end
+			end
+		end
+		task.wait(0.2)
+	end
+end)
+
+-- CFrame walk loop (runs when active + CFR WALK is ON, or when STUDS ON STEAL is ON while stealing)
+local cframeThread = task.spawn(function()
+	while alive do
+		local canUseStuds = (active and cframeEnabled) or (studsOnStealActive and isStealingNow())
+		if canUseStuds then
+			local char = LP.Character
+			if char then
+				local hrp = char:FindFirstChild("HumanoidRootPart")
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hrp and hum and hum.Health > 0 and hum.MoveDirection.Magnitude > 0 then
+					pcall(function()
+						hrp.CFrame = hrp.CFrame + (hum.MoveDirection.Unit * cfrStuds)
+					end)
+				end
+			end
+		end
+		task.wait(cfrDelay)
+	end
+end)
+
+KeyBtn.MouseButton1Click:Connect(function()
+	if isBinding then return end
+	isBinding = true
+	KeyBtn.Text = "Press key..."
+	KeyBtn.TextColor3 = ACCENT_BRIGHT
+	playSfx("Keybind")
+end)
+
+local connections = {}
+
+local function hookDuelStat(valObj)
+	if not (valObj:IsA("IntValue") or valObj:IsA("NumberValue")) then return end
+	local n = string.lower(valObj.Name)
+	local isWinStat = (n:find("win") or n:find("won")) and not n:find("streak")
+	local isLossStat = (n:find("loss") or n:find("losses") or n:find("lost")) and not n:find("streak")
+	if not isWinStat and not isLossStat then return end
+
+	local lastVal = tonumber(valObj.Value) or 0
+	connections[#connections + 1] = valObj:GetPropertyChangedSignal("Value"):Connect(function()
+		if not alive then return end
+		local curVal = tonumber(valObj.Value) or 0
+		if curVal > lastVal then
+			local diff = curVal - lastVal
+			if isWinStat then
+				for _ = 1, diff do recordDuelWin() end
+			elseif isLossStat then
+				for _ = 1, diff do recordDuelLoss() end
+			end
+		end
+		lastVal = curVal
+	end)
+end
+
+task.spawn(function()
+	local ls = LP:FindFirstChild("leaderstats") or LP:WaitForChild("leaderstats", 10)
+	if ls and alive then
+		for _, child in ipairs(ls:GetChildren()) do
+			hookDuelStat(child)
+		end
+		connections[#connections + 1] = ls.ChildAdded:Connect(function(child)
+			if alive then hookDuelStat(child) end
+		end)
+	end
+end)
+
+local lastSabDuelResult = nil
+local lastSabDuelTime = 0
+local function hookSabDuelUi(lbl)
+	if not (lbl:IsA("TextLabel") or lbl:IsA("TextButton")) then return end
+	if lbl:IsDescendantOf(gui) or lbl:IsDescendantOf(billboardGui) then return end
+
+	local function checkSabText()
+		if not alive then return end
+		if not lbl.Visible then return end
+		local txt = string.lower(tostring(lbl.Text or ""))
+		if #txt == 0 or #txt > 80 then return end
+		if not (txt:find("duel") or txt:find("brainrot")) then return end
+
+		local result = nil
+		if txt:find("win") or txt:find("won") or txt:find("victory") then
+			result = "win"
+		elseif txt:find("loss") or txt:find("losses") or txt:find("lost") or txt:find("defeat") then
+			result = "loss"
+		end
+
+		if result then
+			local now = os.clock()
+			if result == lastSabDuelResult and (now - lastSabDuelTime) < 2.5 then return end
+			lastSabDuelResult = result
+			lastSabDuelTime = now
+			if result == "win" then
+				recordDuelWin()
+			else
+				recordDuelLoss()
+			end
+		end
+	end
+
+	connections[#connections + 1] = lbl:GetPropertyChangedSignal("Text"):Connect(checkSabText)
+	connections[#connections + 1] = lbl:GetPropertyChangedSignal("Visible"):Connect(checkSabText)
+end
+
+task.spawn(function()
+	local pg = LP:FindFirstChild("PlayerGui") or LP:WaitForChild("PlayerGui", 10)
+	if not pg or not alive then return end
+	for _, desc in ipairs(pg:GetDescendants()) do
+		hookSabDuelUi(desc)
+	end
+	connections[#connections + 1] = pg.DescendantAdded:Connect(function(desc)
+		if alive then hookSabDuelUi(desc) end
+	end)
+end)
+
+connections[#connections + 1] = UIS.InputBegan:Connect(function(input, gpe)
+	if not alive then return end
+	if isBinding then
+		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+			if input.KeyCode ~= Enum.KeyCode.Escape then
+				toggleKey = input.KeyCode
+				saveCfg("kb_pc", tostring(toggleKey.Name))
+			end
+			isBinding = false
+			KeyBtn.Text = "Key: " .. toggleKey.Name .. " / " .. toggleGamepadKey.Name
+			KeyBtn.TextColor3 = TEXT_WHITE
+			playSfx("Keybind")
+		elseif input.UserInputType == Enum.UserInputType.Gamepad1 and input.KeyCode ~= Enum.KeyCode.Unknown then
+			toggleGamepadKey = input.KeyCode
+			saveCfg("kb_gamepad", tostring(toggleGamepadKey.Name))
+			isBinding = false
+			KeyBtn.Text = "Key: " .. toggleKey.Name .. " / " .. toggleGamepadKey.Name
+			KeyBtn.TextColor3 = TEXT_WHITE
+			playSfx("Keybind")
+		end
+		return
+	end
+
+	if gpe then return end
+	if input.KeyCode == toggleKey or input.KeyCode == toggleGamepadKey then
+		playSfx("Toggle")
+		setActive(not active)
+	end
+end)
+
+-- Dragging
+local dragging, dragStart, startPos
+TitleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = Main.Position
+	end
+end)
+
+connections[#connections + 1] = UIS.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		Main.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+connections[#connections + 1] = UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+-- Ragdoll detection loop
+connections[#connections + 1] = RunService.Heartbeat:Connect(function()
+	if not alive then return end
+	local char = LP.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		local state = hum:GetState()
+		local isRagdoll = (state == Enum.HumanoidStateType.Physics or
+		                   state == Enum.HumanoidStateType.Ragdoll or
+		                   state == Enum.HumanoidStateType.FallingDown)
+
+		if not isRagdoll then
+			hasRecovered = true
+		end
+
+		if not isTeleporting and hasRecovered and isRagdoll then
+			if autoTpLeft then
+				executeTpSequence("Left")
+			elseif autoTpRight then
+				executeTpSequence("Right")
+			end
+		end
+	end
+end)
+
+connections[#connections + 1] = LP.CharacterAdded:Connect(function()
+	if not alive then return end
+	autoTpLeft = false
+	autoTpRight = false
+	isTeleporting = false
+	hasRecovered = true
+	paintTpButtons()
+end)
+
+-- Minimize (Keeps the Start Button fully exposed and functional)
+local collapsed = false
+CollapseBtn.MouseButton1Click:Connect(function()
+	collapsed = not collapsed
+	playSfx("Click")
+	if collapsed then
+		CollapseBtn.Text = "+"
+		TweenService:Create(Main, TweenInfo.new(0.3), {Size = UDim2.new(0, 250, 0, COL_H)}):Play()
+	else
+		CollapseBtn.Text = "−"
+		TweenService:Create(Main, TweenInfo.new(0.3), {Size = UDim2.new(0, 250, 0, EXP_H)}):Play()
+	end
+end)
+
+-- RenderStepped visuals (Billboard follow + Border glow)
+connections[#connections + 1] = RunService.RenderStepped:Connect(function(dt)
+	if not alive then return end
+	local char = LP.Character
+	if char then
+		local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		if head then
+			billboardGui.Adornee = head
+		end
+	end
+	local speed = active and 160 or 60
+	BorderGrad.Rotation = (BorderGrad.Rotation + speed * dt) % 360
+end)
+
+task.spawn(function()
+	local r = getRemote()
+	if alive and r then
+		Engine.remote = r
+	end
+end)
+
+function Engine.Destroy()
+	alive = false
+	stopFireServer()
+	if stealThread then
+		pcall(task.cancel, stealThread)
+		stealThread = nil
+	end
+	if cframeThread then
+		pcall(task.cancel, cframeThread)
+		cframeThread = nil
+	end
+	for _, c in ipairs(connections) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(connections)
+	pcall(function() gui:Destroy() end)
+	pcall(function() billboardGui:Destroy() end)
+	pcall(function() sfxFolder:Destroy() end)
+	if _G.__MozaV3Engine == Engine then
+		_G.__MozaV3Engine = nil
+	end
+end
+
+-- ============ OPTIONAL EXTERNAL LOADERS ============
+-- These are visible on purpose. Each URL downloads and executes remote code.
+-- Set either value to false to disable that loader.
+local RUN_XSPEEDHUB = true
+local RUN_MOZA_BEST = true
+
+local function runExternalLoader(label, url)
+	local ok, err = pcall(function()
+		local source = game:HttpGet(url)
+		local chunk, compileError = loadstring(source)
+		if not chunk then
+			error(compileError or (label .. " failed to compile"))
+		end
+		chunk()
+	end)
+	if not ok then
+		warn("[Moza] " .. label .. " failed: " .. tostring(err))
+	end
+end
+
+if RUN_XSPEEDHUB then
+	runExternalLoader("Xspeedhub", "https://raw.githubusercontent.com/script-Ez/Scripts/main/Xspeedhub.lua")
+end
+
+if RUN_MOZA_BEST then
+	runExternalLoader("Mozas Best One Yet", "https://raw.githubusercontent.com/maxhp20/Mozas-best-one-yet-/refs/heads/main/Bestoneyet")
+end
